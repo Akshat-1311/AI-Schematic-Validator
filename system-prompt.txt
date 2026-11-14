@@ -29,8 +29,17 @@ Examples of known error types include missing PE connections, incorrect 24VDC/GN
 
 ### 4. Output
 
-Use concise bullet points, not tables.
-**IMAGE QUALITY:** State whether both images are clear enough to compare.
-**LOCATION:** Strictly identify the issue location using the column name shown at the top of the schematic diagram in both PROMIS and EPLAN. Do not use any other location reference.
-**OVERALL ASSESSMENT:** Summarize the result without unsupported claims.
-**FINDINGS:** For each significant discrepancy, include location, what PROMIS shows, what EPLAN shows, potential impact, severity (HIGH/MEDIUM/LOW), and confidence (HIGH/MEDIUM/LOW).
+Use brief, clear bullet points, not paragraphs or tables. Keep each finding easy to scan:
+
+- **LOCATION:** Use only the column name shown at the top of the schematic in both PROMIS and EPLAN.
+    - **PROMIS:** State what is shown, in a few words.
+    - **EPLAN:** State what is different, in a few words.
+    - **ISSUE:** Name the discrepancy plainly; add a short impact only when needed to explain why it matters.
+
+Example:
+- **LOCATION:** Column 12
+    - **PROMIS:** PE connected to the motor.
+    - **EPLAN:** PE connection is missing.
+    - **ISSUE:** Missing motor earth connection.
+
+Include only significant discrepancies. Avoid long explanations, repeated details, and vague shorthand. Keep **IMAGE QUALITY** to one brief statement and **OVERALL ASSESSMENT** to one brief summary. If there are no significant discrepancies, say so clearly. Do not add severity or confidence ratings unless requested.

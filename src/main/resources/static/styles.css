@@ -37,6 +37,7 @@ body { margin: 0; }
     color: var(--text);
     font: inherit;
     cursor: pointer;
+    border-color: white;
 }
 #menu-button { display: flex; padding: 10px; }
 .menu-panel {
