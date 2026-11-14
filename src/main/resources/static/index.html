@@ -1,0 +1,104 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>PROMIS vs EPLAN Schematic Validator</title>
+    <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<main class="page">
+    <header class="page-header">
+        <div class="header-menu">
+            <button type="button" id="menu-button" aria-label="Open menu" aria-expanded="false" aria-controls="header-menu">
+                <svg width="24" height="24" viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="M3 6h18M3 12h18M3 18h18" fill="none" stroke="currentColor" stroke-width="2"/>
+                </svg>
+            </button>
+            <div id="header-menu" class="menu-panel" hidden>
+                <button type="button" id="choose-model">Choose model</button>
+                <button type="button" id="edit-prompt">Edit System Prompt</button>
+            </div>
+        </div>
+        <h1>PROMIS vs EPLAN Schematic Validator</h1>
+        <p class="subtitle">Upload the original PROMIS schematic and the migrated EPLAN schematic, then press Compare.</p>
+        <p id="current-model" class="current-model">Model: server default</p>
+    </header>
+
+    <form id="compare-form" novalidate>
+        <section class="upload-grid">
+            <label class="dropzone" id="promis-zone" data-field="promis" tabindex="0">
+                <input type="file" id="promis-input" name="promis" class="visually-hidden" tabindex="-1"
+                       accept=".png,.jpg,.jpeg,.gif,image/png,image/jpeg,image/gif">
+                <span class="dropzone-title">Upload Promis</span>
+                <span class="dropzone-hint">Click or drop an image</span>
+                <img class="dropzone-preview" alt="PROMIS preview" hidden>
+                <span class="dropzone-file" data-role="file-name"></span>
+            </label>
+
+            <label class="dropzone" id="eplan-zone" data-field="eplan" tabindex="0">
+                <input type="file" id="eplan-input" name="eplan" class="visually-hidden" tabindex="-1"
+                       accept=".png,.jpg,.jpeg,.gif,image/png,image/jpeg,image/gif">
+                <span class="dropzone-title">Upload Eplan</span>
+                <span class="dropzone-hint">Click or drop an image</span>
+                <img class="dropzone-preview" alt="EPLAN preview" hidden>
+                <span class="dropzone-file" data-role="file-name"></span>
+            </label>
+        </section>
+
+        <div class="actions">
+            <button type="submit" id="compare-button">Compare</button>
+            <p id="status" class="status" role="status" aria-live="polite"></p>
+        </div>
+    </form>
+
+    <section class="result">
+        <div id="result-label" class="result-label">Comparison result</div>
+        <div class="result-wrapper">
+            <div id="result" role="region" aria-labelledby="result-label" aria-busy="false" tabindex="0"></div>
+            <div id="loader" class="loader" hidden>
+                <div class="spinner" aria-hidden="true"></div>
+                <span>Processing… <span id="elapsed">0:00</span></span>
+            </div>
+        </div>
+    </section>
+    <form id="followup-form" class="followup" novalidate>
+        <label for="user-prompt" class="result-label">User prompt</label>
+        <p id="followup-hint" class="status">Send a prompt anytime, with or without images. Enter to send; Shift+Enter for a new line.</p>
+        <textarea id="user-prompt" rows="3" maxlength="16000"
+                  aria-describedby="followup-hint" placeholder="For example: highlight only the differences and show them in a table."></textarea>
+        <div class="actions">
+            <button type="submit" id="send-prompt">Send prompt</button>
+            <p id="followup-status" class="status" role="status" aria-live="polite"></p>
+        </div>
+    </form>
+</main>
+<dialog id="model-dialog" aria-labelledby="model-title">
+    <h2 id="model-title">Choose model</h2>
+    <p>Models available to the server's signed-in Copilot account. Image input is required.
+        Selection applies to new conversations; existing conversations keep their original model.</p>
+    <p id="model-status" class="status" role="status" aria-live="polite"></p>
+    <label for="model-select">Copilot model</label>
+    <select id="model-select" size="8" disabled></select>
+    <div class="model-actions">
+        <button type="button" id="refresh-models">Refresh list</button>
+        <button type="button" id="cancel-model">Cancel</button>
+        <button type="button" id="use-model" disabled>Use model</button>
+    </div>
+</dialog>
+<dialog id="prompt-dialog" aria-labelledby="prompt-title">
+    <h2 id="prompt-title">Edit System Prompt</h2>
+    <p id="prompt-help">Edit the prompt as Markdown. Saving updates the server's prompt file for all future comparisons.</p>
+    <p id="prompt-status" class="status" role="status" aria-live="polite"></p>
+    <label for="prompt-editor">System prompt (Markdown)</label>
+    <textarea id="prompt-editor" aria-describedby="prompt-help" spellcheck="false" disabled></textarea>
+    <div class="prompt-actions">
+        <button type="button" id="cancel-prompt">Cancel</button>
+        <button type="button" id="save-prompt" disabled>Save prompt</button>
+    </div>
+</dialog>
+<script src="marked.js"></script>
+<script src="purify.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
