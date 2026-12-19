@@ -21,27 +21,35 @@
             </div>
         </div>
         <h1>PROMIS vs EPLAN Schematic Validator</h1>
-        <p class="subtitle">Upload the original PROMIS schematic and the migrated EPLAN schematic, then press Compare.</p>
+        <p class="subtitle">Upload the original PROMIS PDF and the migrated EPLAN PDF, then press Compare.</p>
         <p id="current-model" class="current-model">Model: server default</p>
+        <div class="credits">
+            <div class="credits-label">
+                <span id="credits-text">Premium credits</span>
+                <span id="credits-count">Loading credits…</span>
+            </div>
+            <div id="credits-track" class="credits-track" role="progressbar" aria-valuemin="0" aria-valuemax="100"
+                 aria-valuenow="0" aria-labelledby="credits-text">
+                <div id="credits-bar" class="credits-bar"></div>
+            </div>
+        </div>
     </header>
 
     <form id="compare-form" novalidate>
         <section class="upload-grid">
             <label class="dropzone" id="promis-zone" data-field="promis" tabindex="0">
                 <input type="file" id="promis-input" name="promis" class="visually-hidden" tabindex="-1"
-                       accept=".png,.jpg,.jpeg,.gif,image/png,image/jpeg,image/gif">
+                       accept=".pdf,application/pdf">
                 <span class="dropzone-title">Upload Promis</span>
-                <span class="dropzone-hint">Click or drop an image</span>
-                <img class="dropzone-preview" alt="PROMIS preview" hidden>
+                <span class="dropzone-hint">Click or drop a PDF</span>
                 <span class="dropzone-file" data-role="file-name"></span>
             </label>
 
             <label class="dropzone" id="eplan-zone" data-field="eplan" tabindex="0">
                 <input type="file" id="eplan-input" name="eplan" class="visually-hidden" tabindex="-1"
-                       accept=".png,.jpg,.jpeg,.gif,image/png,image/jpeg,image/gif">
+                       accept=".pdf,application/pdf">
                 <span class="dropzone-title">Upload Eplan</span>
-                <span class="dropzone-hint">Click or drop an image</span>
-                <img class="dropzone-preview" alt="EPLAN preview" hidden>
+                <span class="dropzone-hint">Click or drop a PDF</span>
                 <span class="dropzone-file" data-role="file-name"></span>
             </label>
         </section>
@@ -52,6 +60,11 @@
         </div>
     </form>
 
+    <section id="mapping-section" class="mapping" hidden>
+        <h2 class="result-label">Diagram mapping</h2>
+        <p class="status">Pairs come from device tags, not PDF page order. Uncertain pages and matches are not compared automatically.</p>
+        <div id="mapping-list"></div>
+    </section>
     <section class="result">
         <div id="result-label" class="result-label">Comparison result</div>
         <div class="result-wrapper">
@@ -64,7 +77,7 @@
     </section>
     <form id="followup-form" class="followup" novalidate>
         <label for="user-prompt" class="result-label">User prompt</label>
-        <p id="followup-hint" class="status">Send a prompt anytime, with or without images. Enter to send; Shift+Enter for a new line.</p>
+        <p id="followup-hint" class="status">Send a prompt anytime, with or without PDFs. Enter to send; Shift+Enter for a new line.</p>
         <textarea id="user-prompt" rows="3" maxlength="16000"
                   aria-describedby="followup-hint" placeholder="For example: highlight only the differences and show them in a table."></textarea>
         <div class="actions">
@@ -97,6 +110,31 @@
         <button type="button" id="save-prompt" disabled>Save prompt</button>
     </div>
 </dialog>
+<div id="review-panel" class="review-panel" aria-hidden="true" inert>
+    <div class="review-header">
+        <button type="button" id="review-back">Back</button>
+        <h2 id="review-title">Diagram comparison</h2>
+    </div>
+    <div class="review-body">
+        <div id="review-sheets" class="review-sheets"></div>
+        <h3 class="result-label">Comparison differences</h3>
+        <div id="review-diff" class="review-diff"></div>
+        <form id="review-prompt-form" class="review-prompt" novalidate>
+            <div class="review-prompt-tools">
+                <button type="button" id="review-choose-model">Choose model</button>
+                <button type="button" id="review-edit-prompt">Edit system prompt</button>
+                <span id="review-model" class="status"></span>
+            </div>
+            <label for="review-prompt" class="result-label">User prompt</label>
+            <textarea id="review-prompt" rows="3" maxlength="16000"
+                      placeholder="Ask for another comparison of these two sheets. Leave this empty to rerun with the current model and system prompt."></textarea>
+            <div class="actions">
+                <button type="submit" id="review-send">Send prompt</button>
+                <p id="review-status" class="status" role="status" aria-live="polite"></p>
+            </div>
+        </form>
+    </div>
+</div>
 <script src="marked.js"></script>
 <script src="purify.js"></script>
 <script src="app.js"></script>

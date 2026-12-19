@@ -1,11 +1,30 @@
 (function () {
     "use strict";
 
-    const ALLOWED = /\.(png|jpe?g|gif)$/i;
+    const ALLOWED = /\.pdf$/i;
     const form = document.getElementById("compare-form");
     const button = document.getElementById("compare-button");
     const statusEl = document.getElementById("status");
     const resultEl = document.getElementById("result");
+    const mappingSection = document.getElementById("mapping-section");
+    const mappingList = document.getElementById("mapping-list");
+    const reviewPanel = document.getElementById("review-panel");
+    const reviewBack = document.getElementById("review-back");
+    const reviewTitle = document.getElementById("review-title");
+    const reviewSheets = document.getElementById("review-sheets");
+    const reviewDiff = document.getElementById("review-diff");
+    const reviewPromptForm = document.getElementById("review-prompt-form");
+    const reviewChooseModel = document.getElementById("review-choose-model");
+    const reviewEditPrompt = document.getElementById("review-edit-prompt");
+    const reviewModel = document.getElementById("review-model");
+    const reviewPrompt = document.getElementById("review-prompt");
+    const reviewSend = document.getElementById("review-send");
+    const reviewStatus = document.getElementById("review-status");
+    const pairComparisons = new Map();
+    let reviewReturnFocus = null;
+    let reviewPair = null;
+    let reviewBusy = false;
+    let dialogReturnFocus = null;
     const loader = document.getElementById("loader");
     const elapsedEl = document.getElementById("elapsed");
     const zones = Array.from(document.querySelectorAll(".dropzone"));
@@ -27,6 +46,9 @@
     const refreshModels = document.getElementById("refresh-models");
     const useModel = document.getElementById("use-model");
     const currentModel = document.getElementById("current-model");
+    const creditsCount = document.getElementById("credits-count");
+    const creditsTrack = document.getElementById("credits-track");
+    const creditsBar = document.getElementById("credits-bar");
     let selectedModel = null;
     let defaultModel = null;
     let loadingModels = false;
@@ -53,11 +75,17 @@
         if (!event.target.closest(".header-menu")) closeMenu();
     });
     document.addEventListener("keydown", function (event) {
+        if (event.key === "Escape" && reviewPanel.classList.contains("open")) {
+            event.preventDefault();
+            closeReview();
+            return;
+        }
         if (event.key === "Escape" && !menu.hidden) {
             closeMenu();
             menuButton.focus();
         }
     });
+    reviewBack.addEventListener("click", closeReview);
 
     async function loadModels() {
         if (loadingModels) return;
@@ -84,7 +112,7 @@
             payload.models.forEach(function (model) {
                 const option = document.createElement("option");
                 option.value = model.id;
-                option.textContent = model.name + " (" + model.id + ")"
+                option.textContent = (model.id === "auto" ? model.name : model.name + " (" + model.id + ")")
                     + (!model.available ? " - disabled by policy" : !model.vision ? " - no image support" : "");
                 option.disabled = !model.available || !model.vision;
                 modelSelect.append(option);
@@ -106,15 +134,18 @@
 
     function updateModelButton() {
         const option = modelSelect.selectedOptions[0];
-        useModel.disabled = busy || !option || option.disabled;
+        useModel.disabled = !option || option.disabled;
     }
 
-    chooseModel.addEventListener("click", function () {
+    function openModelChooser(returnFocus) {
+        dialogReturnFocus = returnFocus;
         closeMenu();
         modelDialog.showModal();
         loadModels();
-    });
-    modelDialog.addEventListener("close", function () { menuButton.focus(); });
+    }
+
+    chooseModel.addEventListener("click", function () { openModelChooser(menuButton); });
+    modelDialog.addEventListener("close", restoreDialogFocus);
     document.getElementById("cancel-model").addEventListener("click", function () { modelDialog.close(); });
     refreshModels.addEventListener("click", loadModels);
     modelSelect.addEventListener("change", updateModelButton);
@@ -122,16 +153,22 @@
         if (useModel.disabled) return;
         selectedModel = modelSelect.value;
         currentModel.textContent = "Model: " + modelSelect.selectedOptions[0].textContent;
+        syncReviewModel();
         modelDialog.close();
     });
 
     function updatePromptButton() {
-        savePrompt.disabled = busy || loadingPrompt || savingPrompt || promptEditor.disabled || !promptEditor.value.trim();
+        savePrompt.disabled = loadingPrompt || savingPrompt || promptEditor.disabled || !promptEditor.value.trim();
     }
 
-    editPrompt.addEventListener("click", async function () {
+    function openPromptEditor(returnFocus) {
+        dialogReturnFocus = returnFocus;
         closeMenu();
         promptDialog.showModal();
+        loadPromptEditor();
+    }
+
+    async function loadPromptEditor() {
         if (loadingPrompt) return;
         loadingPrompt = true;
         promptEditor.value = "";
@@ -155,13 +192,26 @@
             loadingPrompt = false;
             updatePromptButton();
         }
-    });
+    }
+
+    function restoreDialogFocus() {
+        const target = dialogReturnFocus;
+        dialogReturnFocus = null;
+        if (target && document.contains(target)) target.focus();
+        else menuButton.focus();
+    }
+
+    function syncReviewModel() {
+        reviewModel.textContent = currentModel.textContent;
+    }
+
+    editPrompt.addEventListener("click", function () { openPromptEditor(menuButton); });
     promptEditor.addEventListener("input", updatePromptButton);
     cancelPrompt.addEventListener("click", function () { promptDialog.close(); });
     promptDialog.addEventListener("cancel", function (event) {
         if (savingPrompt) event.preventDefault();
     });
-    promptDialog.addEventListener("close", function () { menuButton.focus(); });
+    promptDialog.addEventListener("close", restoreDialogFocus);
     savePrompt.addEventListener("click", async function () {
         if (savePrompt.disabled) return;
         savingPrompt = true;
@@ -181,6 +231,9 @@
             if (!response.ok) throw new Error(payload.error || ("Request failed with HTTP " + response.status + "."));
             if (typeof payload.message !== "string") throw new Error("Unexpected save response from the server.");
             setStatus("System prompt saved. Future comparisons will use the updated prompt.", false);
+            if (reviewPanel.classList.contains("open")) {
+                setStatus("System prompt saved. The next response for this pair will use it.", false, reviewStatus);
+            }
             promptDialog.close();
         } catch (err) {
             promptStatus.textContent = err && err.message ? err.message : String(err);
@@ -210,26 +263,19 @@
         sendPrompt.disabled = busy;
         followupHint.textContent = available
             ? "Continue this conversation. Enter to send; Shift+Enter for a new line. Each reply replaces the result above."
-            : "Send a prompt anytime, with or without images. Upload both images to include schematics. Enter to send; Shift+Enter for a new line.";
+            : "Send a prompt anytime, with or without PDFs. Upload both PDFs to include schematics. Enter to send; Shift+Enter for a new line.";
     }
 
     function selectFile(zone, file) {
         const field = zone.dataset.field;
-        const preview = zone.querySelector(".dropzone-preview");
         const nameEl = zone.querySelector("[data-role=file-name]");
-
-        if (preview.src) {
-            URL.revokeObjectURL(preview.src);
-            preview.removeAttribute("src");
-        }
 
         if (!file || !ALLOWED.test(file.name)) {
             selected[field] = null;
             zone.classList.remove("has-file");
-            preview.hidden = true;
             nameEl.textContent = "";
             if (file) {
-                setStatus("\"" + file.name + "\" is not a PNG, JPG or GIF image.", true);
+                setStatus("\"" + file.name + "\" is not a PDF.", true);
             }
             updateButton();
             return;
@@ -237,8 +283,6 @@
 
         selected[field] = file;
         zone.classList.add("has-file");
-        preview.src = URL.createObjectURL(file);
-        preview.hidden = false;
         nameEl.textContent = file.name;
         setStatus("", false);
         updateButton();
@@ -310,7 +354,7 @@
         return Math.floor(total / 60) + ":" + (seconds < 10 ? "0" : "") + seconds;
     }
 
-    function renderResult(markdown) {
+    function markdownFragment(markdown) {
         if (typeof marked === "undefined" || typeof DOMPurify === "undefined") {
             throw new Error("The Markdown renderer could not load. Restart the server and refresh the page.");
         }
@@ -325,8 +369,309 @@
             link.target = "_blank";
             link.rel = "noopener noreferrer";
         });
-        resultEl.replaceChildren(content);
+        return content;
+    }
+
+    function renderResult(markdown) {
+        resultEl.replaceChildren(markdownFragment(markdown));
         resultEl.scrollTop = 0;
+    }
+
+    function pairKey(promisPage, eplanPage) {
+        return promisPage + ":" + eplanPage;
+    }
+
+    function closeReview() {
+        reviewPanel.classList.remove("open");
+        reviewPanel.setAttribute("aria-hidden", "true");
+        reviewPanel.inert = true;
+        document.body.classList.remove("review-open");
+        reviewPair = null;
+        if (reviewReturnFocus) reviewReturnFocus.focus();
+        reviewReturnFocus = null;
+    }
+
+    function comparisonId(imageUrl) {
+        const match = /^api\/image\/([0-9a-f-]{36})\//.exec(imageUrl || "");
+        return match ? match[1] : null;
+    }
+
+    reviewChooseModel.addEventListener("click", function () { openModelChooser(reviewChooseModel); });
+    reviewEditPrompt.addEventListener("click", function () { openPromptEditor(reviewEditPrompt); });
+    reviewPrompt.addEventListener("keydown", function (event) {
+        if (event.key === "Enter" && !event.shiftKey) {
+            event.preventDefault();
+            reviewPromptForm.requestSubmit();
+        }
+    });
+    reviewPromptForm.addEventListener("submit", async function (event) {
+        event.preventDefault();
+        const pair = reviewPair;
+        if (reviewBusy || !pair || !pair.id) {
+            setStatus("This pair is no longer available.", true, reviewStatus);
+            return;
+        }
+        reviewBusy = true;
+        reviewSend.disabled = true;
+        reviewPrompt.disabled = true;
+        setStatus("Requesting another comparison for this pair. The other pages continue in the background.", false, reviewStatus);
+        try {
+            const response = await fetch("api/pair", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                    conversationId: pair.id,
+                    promisPage: pair.promisPage,
+                    eplanPage: pair.eplanPage,
+                    prompt: reviewPrompt.value.trim(),
+                    model: selectedModel
+                }),
+                signal: AbortSignal.timeout(1260000)
+            });
+            const payload = await response.json();
+            if (!response.ok || typeof payload.result !== "string" || !payload.result.trim()) {
+                throw new Error(payload.error || ("Request failed with HTTP " + response.status + "."));
+            }
+            pairComparisons.set(pairKey(pair.promisPage, pair.eplanPage), payload.result);
+            if (reviewPair && reviewPair.promisPage === pair.promisPage && reviewPair.eplanPage === pair.eplanPage) {
+                reviewDiff.replaceChildren(markdownFragment(payload.result));
+                setStatus("Updated this pair. The main comparison box is unchanged.", false, reviewStatus);
+            }
+            renderCredits(payload.credits);
+        } catch (err) {
+            if (reviewPair && reviewPair.promisPage === pair.promisPage && reviewPair.eplanPage === pair.eplanPage) {
+                setStatus(err && err.message ? err.message : String(err), true, reviewStatus);
+            }
+        } finally {
+            reviewBusy = false;
+            reviewSend.disabled = false;
+            reviewPrompt.disabled = false;
+        }
+    });
+
+    function openReview(details, returnFocus) {
+        const markdown = pairComparisons.get(details.dataset.pair);
+        if (!markdown) return;
+        reviewTitle.textContent = "PROMIS PDF page " + details.dataset.promisPage
+            + " · EPLAN PDF page " + details.dataset.eplanPage;
+        reviewSheets.replaceChildren();
+        [["PROMIS", details.dataset.promisImage, details.dataset.promisPage],
+            ["EPLAN", details.dataset.eplanImage, details.dataset.eplanPage]].forEach(function (item) {
+            const figure = document.createElement("figure");
+            const caption = document.createElement("figcaption");
+            caption.textContent = item[0] + " PDF page " + item[2] + " — click a point to enlarge it";
+            const fit = document.createElement("button");
+            fit.type = "button";
+            fit.className = "review-fit";
+            fit.textContent = "show full sheet";
+            fit.hidden = true;
+            const scroller = document.createElement("div");
+            scroller.className = "review-sheet";
+            const img = document.createElement("img");
+            img.src = item[1];
+            img.alt = item[0] + " PDF page " + item[2] + " diagram";
+            img.addEventListener("click", function (event) {
+                const bounds = img.getBoundingClientRect();
+                const xRatio = bounds.width > 0 ? (event.clientX - bounds.left) / bounds.width : 0.5;
+                const yRatio = bounds.height > 0 ? (event.clientY - bounds.top) / bounds.height : 0.5;
+                if (!img.classList.contains("zoomed")) {
+                    img.classList.add("zoomed");
+                    img.style.width = Math.max(img.naturalWidth || 0, scroller.clientWidth * 2, bounds.width) + "px";
+                    fit.hidden = false;
+                }
+                scroller.scrollLeft = xRatio * img.offsetWidth - scroller.clientWidth / 2;
+                scroller.scrollTop = yRatio * img.offsetHeight - scroller.clientHeight / 2;
+            });
+            fit.addEventListener("click", function () {
+                img.classList.remove("zoomed");
+                img.style.width = "";
+                scroller.scrollLeft = 0;
+                scroller.scrollTop = 0;
+                fit.hidden = true;
+            });
+            caption.append(fit);
+            scroller.append(img);
+            figure.append(caption, scroller);
+            reviewSheets.append(figure);
+        });
+        reviewDiff.replaceChildren(markdownFragment(markdown));
+        reviewPair = {
+            id: comparisonId(details.dataset.promisImage),
+            promisPage: Number(details.dataset.promisPage),
+            eplanPage: Number(details.dataset.eplanPage)
+        };
+        reviewPrompt.value = "";
+        setStatus("", false, reviewStatus);
+        syncReviewModel();
+        reviewReturnFocus = returnFocus;
+        reviewPanel.classList.add("open");
+        reviewPanel.setAttribute("aria-hidden", "false");
+        reviewPanel.inert = false;
+        document.body.classList.add("review-open");
+        reviewBack.focus();
+    }
+
+    function attachReviewLink(details) {
+        if (!details || details.querySelector(".view-comparison") || !pairComparisons.has(details.dataset.pair)) return;
+        const action = document.createElement("p");
+        action.className = "mapping-review";
+        const link = document.createElement("button");
+        link.type = "button";
+        link.className = "view-comparison";
+        link.textContent = "view comparison";
+        link.addEventListener("click", function () {
+            openReview(details, link);
+        });
+        action.append(link);
+        details.append(action);
+    }
+
+    function renderMapping(pairs) {
+        if (!Array.isArray(pairs)) throw new Error("Invalid diagram mapping from the server.");
+        const fragment = document.createDocumentFragment();
+        const buckets = {
+            matched: [],
+            uncertain: [],
+            unmatched: []
+        };
+        pairs.forEach(function (pair) {
+            if (!pair || !["matched", "uncertain", "unmatched"].includes(pair.status)
+                    || (!pair.promis && !pair.eplan) || typeof pair.reason !== "string") {
+                throw new Error("Invalid diagram mapping entry from the server.");
+            }
+            const details = document.createElement("details");
+            const summary = document.createElement("summary");
+            const label = function (side, diagram) {
+                if (!diagram) return side + ": no confirmed page";
+                if (!Number.isSafeInteger(diagram.page) || diagram.page < 1
+                        || typeof diagram.image !== "string"
+                        || !/^api\/image\/[0-9a-f-]{36}\/(promis|eplan)\/[1-9][0-9]{0,8}$/.test(diagram.image)) {
+                    throw new Error("Invalid mapped page from the server.");
+                }
+                return side + ": PDF page " + diagram.page;
+            };
+            const promisLabel = label("PROMIS", pair.promis);
+            const eplanLabel = label("EPLAN", pair.eplan);
+            summary.textContent = promisLabel + " | " + eplanLabel + " — " + pair.status;
+            if (pair.promis && pair.eplan) {
+                details.dataset.pair = pairKey(pair.promis.page, pair.eplan.page);
+                details.dataset.promisPage = String(pair.promis.page);
+                details.dataset.eplanPage = String(pair.eplan.page);
+                details.dataset.promisImage = pair.promis.image;
+                details.dataset.eplanImage = pair.eplan.image;
+            }
+            details.append(summary);
+            const reason = document.createElement("p");
+            reason.textContent = pair.reason;
+            details.append(reason);
+            const images = document.createElement("div");
+            images.className = "mapping-images";
+            [[pair.promis, promisLabel], [pair.eplan, eplanLabel]].forEach(function (item) {
+                if (!item[0]) return;
+                const figure = document.createElement("figure");
+                const caption = document.createElement("figcaption");
+                caption.textContent = item[1];
+                const img = document.createElement("img");
+                img.src = item[0].image;
+                img.alt = item[1] + " diagram page";
+                img.loading = "lazy";
+                img.addEventListener("error", function () {
+                    caption.textContent = item[1] + " — image unavailable";
+                });
+                const link = document.createElement("a");
+                link.href = item[0].image;
+                link.target = "_blank";
+                link.rel = "noopener noreferrer";
+                link.append(img);
+                figure.append(caption, link);
+                images.append(figure);
+            });
+            details.append(images);
+            attachReviewLink(details);
+            buckets[pair.status].push(details);
+        });
+        if (!pairs.length) {
+            const empty = document.createElement("p");
+            empty.textContent = "No diagram pages were identified.";
+            fragment.append(empty);
+        } else {
+            const total = pairs.length;
+            [["matched", "Matched"], ["uncertain", "Uncertain"], ["unmatched", "Unmatched"]]
+                .forEach(function (group) {
+                    const entries = buckets[group[0]];
+                    if (!entries.length) return;
+                    const heading = document.createElement("h4");
+                    heading.textContent = group[1] + " (" + entries.length + "/" + total + ")";
+                    fragment.append(heading);
+                    entries.forEach(function (details) {
+                        fragment.append(details);
+                    });
+                });
+        }
+        mappingList.replaceChildren(fragment);
+        mappingSection.hidden = false;
+    }
+
+    async function readComparisonStream(response, requestStatus, onPartial) {
+        if (!response.body) throw new Error("The comparison stream is unavailable.");
+        const reader = response.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = "";
+        let partial = "";
+        let completed = null;
+        try {
+            while (true) {
+                const chunk = await reader.read();
+                buffer += decoder.decode(chunk.value || new Uint8Array(), { stream: !chunk.done });
+                let newline;
+                while ((newline = buffer.indexOf("\n")) !== -1) {
+                    const line = buffer.slice(0, newline);
+                    buffer = buffer.slice(newline + 1);
+                    if (!line.trim()) continue;
+                    const event = JSON.parse(line);
+                    if (completed) throw new Error("Unexpected data after comparison completion.");
+                    if (event.type === "progress" && typeof event.message === "string") {
+                        setStatus(event.message, false, requestStatus);
+                    } else if (event.type === "credits") {
+                        renderCredits(event);
+                    } else if (event.type === "mapping") {
+                        renderMapping(event.pairs);
+                        setStatus("Matching complete. Comparing accepted pairs...", false, requestStatus);
+                    } else if (event.type === "comparison" && typeof event.result === "string" && event.result.trim()) {
+                        if (Number.isSafeInteger(event.promisPage) && event.promisPage > 0
+                                && Number.isSafeInteger(event.eplanPage) && event.eplanPage > 0) {
+                            pairComparisons.set(pairKey(event.promisPage, event.eplanPage), event.result);
+                            attachReviewLink(mappingList.querySelector(
+                                'details[data-pair="' + pairKey(event.promisPage, event.eplanPage) + '"]'));
+                        }
+                        partial += event.result + "\n\n";
+                        renderResult(partial);
+                        onPartial();
+                        setStatus("Compared PROMIS page " + event.promisPage + " with EPLAN page "
+                            + event.eplanPage + ". Continuing...", false, requestStatus);
+                    } else if (event.type === "done") {
+                        renderCredits(event.credits);
+                        completed = event;
+                    } else if (event.type === "error" && typeof event.error === "string") {
+                        throw new Error(event.error);
+                    } else {
+                        throw new Error("Unexpected comparison stream event.");
+                    }
+                }
+                if (chunk.done) break;
+            }
+            if (buffer.trim() || !completed) throw new Error("The comparison stream ended before completion.");
+            return completed;
+        } catch (err) {
+            try {
+                await reader.cancel();
+            } catch (cancelError) {
+                console.error("Unable to cancel the comparison stream:", cancelError);
+            }
+            throw err;
+        } finally {
+            reader.releaseLock();
+        }
     }
 
     resultEl.addEventListener("keydown", function (event) {
@@ -350,12 +695,13 @@
             return;
         }
         if (!isUserPrompt && (!selected.promis || !selected.eplan)) {
-            setStatus("Please upload both PROMIS and EPLAN images before comparing.", true);
+            setStatus("Please upload both PROMIS and EPLAN PDFs before comparing.", true);
             return;
         }
 
         let url;
         let options;
+        let partialReceived = false;
         if (isUserPrompt && hasConversation()) {
             url = "api/followup";
             options = {
@@ -388,26 +734,38 @@
             resultEl.replaceChildren();
             resultEl.classList.remove("error");
         }
+        if (url === "api/compare") {
+            pairComparisons.clear();
+            reviewReturnFocus = null;
+            closeReview();
+            mappingList.replaceChildren();
+            mappingSection.hidden = true;
+        }
         setStatus(isUserPrompt ? "Processing your prompt..." :
-            "Processing… the model is comparing both schematics. This can take several minutes.", false, requestStatus);
+            "Processing… matching diagrams by device tags, then comparing each pair.", false, requestStatus);
         setBusy(true);
 
         try {
             const response = await fetch(url, options);
-            const payload = await response.json();
             if (!response.ok) {
+                const payload = await response.json();
                 if (isUserPrompt && response.status === 410) {
                     conversationId = null;
                     conversationFiles = null;
                 }
                 throw new Error(payload.error || ("Request failed with HTTP " + response.status + "."));
             }
+            const contentType = response.headers.get("Content-Type") || "";
+            const payload = contentType.toLowerCase().startsWith("application/x-ndjson")
+                ? await readComparisonStream(response, requestStatus, function () { partialReceived = true; })
+                : await response.json();
             if (typeof payload.result !== "string" || !payload.result.trim()
                     || typeof payload.conversationId !== "string" || !payload.conversationId) {
                 throw new Error("Unexpected response from the server.");
             }
 
             renderResult(payload.result);
+            renderCredits(payload.credits);
             resultEl.classList.remove("error");
             conversationId = payload.conversationId;
             conversationFiles = { promis: selected.promis, eplan: selected.eplan };
@@ -415,11 +773,12 @@
             setStatus("Completed in " + formatElapsed(Date.now() - started) + ".", false, requestStatus);
         } catch (err) {
             const message = err && err.message ? err.message : String(err);
-            if (!isUserPrompt) {
+            if (!isUserPrompt && !partialReceived) {
                 resultEl.textContent = "Error: " + message;
                 resultEl.classList.add("error");
             }
-            setStatus(isUserPrompt ? message : "Comparison failed.", true, requestStatus);
+            setStatus(partialReceived ? "Comparison stopped; completed results are shown. " + message
+                : isUserPrompt ? message : "Comparison failed: " + message, true, requestStatus);
         } finally {
             clearInterval(timer);
             setBusy(false);
@@ -443,5 +802,43 @@
         }
     });
 
+    function renderCredits(credits) {
+        if (!credits || typeof credits.used !== "number" || typeof credits.limit !== "number") return;
+        const unlimited = credits.unlimited === true;
+        const fromRemaining = Number(credits.remainingPercent);
+        const raw = unlimited ? 100
+            : Number.isFinite(fromRemaining) ? Math.min(100, Math.max(0, 100 - fromRemaining))
+            : credits.limit > 0 ? Math.min(100, Math.max(0, credits.used / credits.limit * 100)) : 0;
+        const percent = unlimited ? 100 : Math.floor(raw);
+        creditsBar.style.width = percent + "%";
+        creditsTrack.setAttribute("aria-valuenow", String(Math.round(percent)));
+        const reset = credits.resetDate ? new Date(credits.resetDate) : null;
+        const resetLabel = reset && !Number.isNaN(reset.getTime())
+            ? " · resets " + reset.toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" })
+            : "";
+        creditsCount.textContent = unlimited
+            ? "Unlimited" + resetLabel
+            : credits.used.toLocaleString() + " / " + credits.limit.toLocaleString()
+                + " used (" + percent + "%)" + resetLabel;
+    }
+
+    async function refreshCredits() {
+        creditsCount.textContent = "Loading credits…";
+        try {
+            const response = await fetch("api/credits", { cache: "no-store", signal: AbortSignal.timeout(150000) });
+            const payload = await response.json();
+            if (!response.ok || !payload.credits) {
+                throw new Error(payload.error || "Credits unavailable");
+            }
+            renderCredits(payload.credits);
+        } catch (err) {
+            creditsCount.textContent = "Credits unavailable";
+            creditsBar.className = "credits-bar";
+            creditsBar.style.width = "0%";
+            creditsTrack.setAttribute("aria-valuenow", "0");
+        }
+    }
+
     updateButton();
+    refreshCredits();
 })();
