@@ -7,21 +7,56 @@
     <link rel="stylesheet" href="styles.css">
 </head>
 <body>
-<main class="page">
+<section id="auth-gate" class="auth-gate">
+    <div class="auth-card">
+        <div class="auth-icon" aria-hidden="true">
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                <rect x="3" y="4" width="7" height="16" rx="1.5"/>
+                <rect x="14" y="4" width="7" height="16" rx="1.5"/>
+                <path d="M10 9h4M10 15h4"/>
+            </svg>
+        </div>
+        <h1>Schematic Validator</h1>
+        <p class="auth-subtitle">PROMIS vs EPLAN</p>
+        <p id="auth-status" class="status auth-status" role="status" aria-live="polite">Checking sign-in status…</p>
+        <button type="button" id="github-login-button" class="auth-button" hidden>
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                <path d="M12 .5C5.65.5.5 5.65.5 12c0 5.08 3.29 9.39 7.86 10.91.58.11.79-.25.79-.56 0-.28-.01-1.02-.02-2-3.2.7-3.88-1.54-3.88-1.54-.52-1.33-1.28-1.69-1.28-1.69-1.05-.72.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.77 2.71 1.26 3.37.96.1-.75.4-1.26.73-1.55-2.55-.29-5.24-1.28-5.24-5.68 0-1.25.45-2.28 1.18-3.08-.12-.29-.51-1.46.11-3.04 0 0 .97-.31 3.17 1.18a11 11 0 0 1 5.78 0c2.2-1.49 3.16-1.18 3.16-1.18.63 1.58.23 2.75.11 3.04.74.8 1.18 1.83 1.18 3.08 0 4.41-2.69 5.39-5.26 5.67.41.36.78 1.06.78 2.14 0 1.55-.01 2.8-.01 3.18 0 .31.21.67.8.56A11.5 11.5 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5Z"/>
+            </svg>
+            <span>Sign in with GitHub</span>
+        </button>
+        <div id="device-flow-box" class="device-flow" hidden>
+            <p class="device-instruction">Enter this code on GitHub to sign in:</p>
+            <div class="device-code-row">
+                <code id="device-user-code" class="device-code"></code>
+                <button type="button" id="device-copy-code" class="device-copy">Copy</button>
+            </div>
+            <a id="device-open-link" class="auth-button" href="https://github.com/login/device" target="_blank" rel="noopener noreferrer">
+                <span>Open GitHub</span>
+            </a>
+            <button type="button" id="device-cancel" class="device-cancel">Cancel</button>
+        </div>
+    </div>
+</section>
+<main id="app-main" class="page" hidden>
     <header class="page-header">
-        <div class="header-menu">
-            <button type="button" id="menu-button" aria-label="Open menu" aria-expanded="false" aria-controls="header-menu">
-                <svg width="24" height="24" viewBox="0 0 24 24" aria-hidden="true">
-                    <path d="M3 6h18M3 12h18M3 18h18" fill="none" stroke="currentColor" stroke-width="2"/>
-                </svg>
-            </button>
-            <div id="header-menu" class="menu-panel" hidden>
-                <button type="button" id="choose-model">Choose model</button>
-                <button type="button" id="edit-prompt">Edit System Prompt</button>
+        <div class="header-actions">
+            <button type="button" id="sign-out" class="sign-out-button">Sign out</button>
+            <div class="header-menu">
+                <button type="button" id="menu-button" aria-label="Open menu" aria-expanded="false" aria-controls="header-menu">
+                    <svg width="24" height="24" viewBox="0 0 24 24" aria-hidden="true">
+                        <path d="M3 6h18M3 12h18M3 18h18" fill="none" stroke="currentColor" stroke-width="2"/>
+                    </svg>
+                </button>
+                <div id="header-menu" class="menu-panel" hidden>
+                    <button type="button" id="choose-model">Choose model</button>
+                    <button type="button" id="edit-prompt">Edit System Prompt</button>
+                </div>
             </div>
         </div>
         <h1>PROMIS vs EPLAN Schematic Validator</h1>
         <p class="subtitle">Upload the original PROMIS PDF and the migrated EPLAN PDF, then press Compare.</p>
+        <p id="auth-user" class="auth-user"></p>
         <p id="current-model" class="current-model">Model: server default</p>
         <div class="credits">
             <div class="credits-label">
@@ -88,7 +123,7 @@
 </main>
 <dialog id="model-dialog" aria-labelledby="model-title">
     <h2 id="model-title">Choose model</h2>
-    <p>Models available to the server's signed-in Copilot account. Image input is required.
+    <p>Models available to your signed-in GitHub Copilot account. Image input is required.
         Selection applies to new conversations; existing conversations keep their original model.</p>
     <p id="model-status" class="status" role="status" aria-live="polite"></p>
     <label for="model-select">Copilot model</label>

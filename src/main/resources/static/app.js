@@ -2,6 +2,19 @@
     "use strict";
 
     const ALLOWED = /\.pdf$/i;
+    const authGate = document.getElementById("auth-gate");
+    const appMain = document.getElementById("app-main");
+    const authStatus = document.getElementById("auth-status");
+    const githubLoginButton = document.getElementById("github-login-button");
+    const deviceFlowBox = document.getElementById("device-flow-box");
+    const deviceUserCode = document.getElementById("device-user-code");
+    const deviceCopyCode = document.getElementById("device-copy-code");
+    const deviceOpenLink = document.getElementById("device-open-link");
+    const deviceCancel = document.getElementById("device-cancel");
+    const authUser = document.getElementById("auth-user");
+    const signOutButton = document.getElementById("sign-out");
+    let devicePollTimer = null;
+    let activeDeviceFlowId = null;
     const form = document.getElementById("compare-form");
     const button = document.getElementById("compare-button");
     const statusEl = document.getElementById("status");
@@ -826,6 +839,10 @@
         creditsCount.textContent = "Loading credits…";
         try {
             const response = await fetch("api/credits", { cache: "no-store", signal: AbortSignal.timeout(150000) });
+            if (response.status === 401) {
+                showLoginGate("Your session expired. Sign in with GitHub to continue.", true, true);
+                return;
+            }
             const payload = await response.json();
             if (!response.ok || !payload.credits) {
                 throw new Error(payload.error || "Credits unavailable");
@@ -839,6 +856,146 @@
         }
     }
 
+    function stopDeviceFlow() {
+        if (devicePollTimer !== null) {
+            clearTimeout(devicePollTimer);
+            devicePollTimer = null;
+        }
+        activeDeviceFlowId = null;
+        deviceFlowBox.hidden = true;
+        githubLoginButton.disabled = false;
+    }
+
+    function showLoginGate(message, isError, canLogin) {
+        stopDeviceFlow();
+        appMain.hidden = true;
+        authGate.hidden = false;
+        authStatus.textContent = message || "";
+        authStatus.classList.toggle("error", Boolean(isError));
+        githubLoginButton.hidden = !canLogin;
+    }
+
+    function showApp(user) {
+        stopDeviceFlow();
+        authGate.hidden = true;
+        appMain.hidden = false;
+        const label = user && user.name && user.name !== user.login
+            ? user.name + " (@" + user.login + ")"
+            : "@" + (user ? user.login : "github");
+        authUser.textContent = "Signed in as " + label;
+        updateButton();
+        refreshCredits();
+    }
+
+    function scheduleDevicePoll(flowId, intervalSeconds) {
+        devicePollTimer = setTimeout(async function () {
+            if (activeDeviceFlowId !== flowId) return;
+            try {
+                const response = await fetch("api/auth/device/poll", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ flowId: flowId })
+                });
+                const payload = await response.json();
+                if (activeDeviceFlowId !== flowId) return;
+                if (payload.status === "complete" && payload.user) {
+                    showApp(payload.user);
+                    return;
+                }
+                if (payload.status === "pending") {
+                    const nextInterval = Math.max(5, Number(payload.interval) || intervalSeconds || 5);
+                    scheduleDevicePoll(flowId, nextInterval);
+                    return;
+                }
+                showLoginGate(payload.error || "GitHub sign-in did not complete. Please try again.", true, true);
+            } catch (err) {
+                if (activeDeviceFlowId !== flowId) return;
+                scheduleDevicePoll(flowId, Math.max(5, intervalSeconds || 5));
+            }
+        }, Math.max(5, intervalSeconds || 5) * 1000);
+    }
+
+    githubLoginButton.addEventListener("click", async function () {
+        if (githubLoginButton.disabled) return;
+        githubLoginButton.disabled = true;
+        authStatus.classList.remove("error");
+        authStatus.textContent = "Connecting to GitHub…";
+        try {
+            const response = await fetch("api/auth/device/start", { method: "POST" });
+            const payload = await response.json();
+            if (!response.ok || !payload.flowId || !payload.userCode) {
+                throw new Error(payload.error || ("Unable to start GitHub sign-in (HTTP " + response.status + ")."));
+            }
+            activeDeviceFlowId = payload.flowId;
+            deviceUserCode.textContent = payload.userCode;
+            deviceOpenLink.href = payload.verificationUri || "https://github.com/login/device";
+            deviceCopyCode.textContent = "Copy";
+            githubLoginButton.hidden = true;
+            deviceFlowBox.hidden = false;
+            authStatus.textContent = "Waiting for GitHub authorization…";
+            scheduleDevicePoll(payload.flowId, payload.interval || 5);
+        } catch (err) {
+            showLoginGate(err && err.message ? err.message : String(err), true, true);
+        }
+    });
+
+    async function copyDeviceCode() {
+        const code = deviceUserCode.textContent.trim();
+        if (!code || !navigator.clipboard) return;
+        try {
+            await navigator.clipboard.writeText(code);
+            deviceCopyCode.textContent = "Copied!";
+            setTimeout(function () { deviceCopyCode.textContent = "Copy"; }, 2000);
+        } catch (ignored) {
+            // Clipboard may be restricted; user can still select and copy the code manually.
+        }
+    }
+
+    deviceCopyCode.addEventListener("click", copyDeviceCode);
+    deviceOpenLink.addEventListener("click", copyDeviceCode);
+    deviceCancel.addEventListener("click", function () {
+        showLoginGate("Sign in with your GitHub account to continue.", false, true);
+    });
+
+    signOutButton.addEventListener("click", async function () {
+        closeMenu();
+        try {
+            await fetch("api/auth/logout", { method: "POST" });
+        } catch (ignored) {
+            // Best-effort sign-out; clear UI state regardless.
+        }
+        conversationId = null;
+        conversationFiles = null;
+        selectedModel = null;
+        showLoginGate("You have been signed out.", false, true);
+    });
+
+    async function checkAuth() {
+        const params = new URLSearchParams(window.location.search);
+        const authError = params.get("authError");
+        if (authError !== null) {
+            params.delete("authError");
+            const clean = window.location.pathname + (params.toString() ? "?" + params.toString() : "");
+            window.history.replaceState({}, "", clean);
+        }
+        try {
+            const response = await fetch("api/auth/me", { cache: "no-store", signal: AbortSignal.timeout(15000) });
+            const payload = await response.json();
+            if (payload && payload.authenticated && payload.user) {
+                showApp(payload.user);
+                return;
+            }
+            if (payload && payload.oauthConfigured === false) {
+                showLoginGate(authError || "GitHub OAuth is not configured on the server. Set GITHUB_CLIENT_ID and restart.",
+                    true, false);
+                return;
+            }
+            showLoginGate(authError || "Sign in with your GitHub account to continue.", Boolean(authError), true);
+        } catch (err) {
+            showLoginGate("Unable to check sign-in status: " + (err && err.message ? err.message : String(err)), true, true);
+        }
+    }
+
     updateButton();
-    refreshCredits();
+    checkAuth();
 })();

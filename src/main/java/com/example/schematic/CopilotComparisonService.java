@@ -10,6 +10,7 @@ import com.github.copilot.generated.AssistantMessageEvent;
 import com.github.copilot.generated.AssistantUsageEvent;
 import com.github.copilot.generated.AssistantUsageQuotaSnapshot;
 import com.github.copilot.rpc.Attachment;
+import com.github.copilot.rpc.CopilotClientOptions;
 import com.github.copilot.rpc.MessageOptions;
 import com.github.copilot.rpc.ModelInfo;
 import com.github.copilot.rpc.PermissionHandler;
@@ -25,6 +26,7 @@ import java.time.Duration;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicReference;
 
 /**
@@ -34,7 +36,8 @@ public final class CopilotComparisonService {
     public static final String DEFAULT_MODEL = "gemini-4-neon";
     public static final String DEFAULT_PROMPT_FILE = "system-prompt.txt";
     public static final Duration DEFAULT_TIMEOUT = Duration.ofMinutes(20);
-    private static final AtomicReference<CreditUsage> lastResponseCredits = new AtomicReference<>();
+    private static final String DEFAULT_USER_KEY = "__default__";
+    private static final Map<String, CreditUsage> lastResponseCredits = new ConcurrentHashMap<>();
 
     private final String model;
     private final Path promptPath;
@@ -87,8 +90,25 @@ public final class CopilotComparisonService {
         return compare(promis, eplan, null);
     }
 
+    private static CopilotClient newClient(String githubToken) {
+        if (githubToken == null || githubToken.isBlank()) {
+            return new CopilotClient();
+        }
+        return new CopilotClient(new CopilotClientOptions()
+                .setGitHubToken(githubToken)
+                .setUseLoggedInUser(false));
+    }
+
+    private static String normalizeUserKey(String userKey) {
+        return userKey == null || userKey.isBlank() ? DEFAULT_USER_KEY : userKey;
+    }
+
     public List<ModelOption> listModels() throws Exception {
-        try (CopilotClient client = new CopilotClient()) {
+        return listModels(null);
+    }
+
+    public List<ModelOption> listModels(String githubToken) throws Exception {
+        try (CopilotClient client = newClient(githubToken)) {
             client.start().get(60, java.util.concurrent.TimeUnit.SECONDS);
             return client.listModels().get(60, java.util.concurrent.TimeUnit.SECONDS).stream()
                     .map(CopilotComparisonService::modelOption).toList();
@@ -131,18 +151,26 @@ public final class CopilotComparisonService {
     public record FollowUpResponse(String result, CreditUsage credits) {}
 
     public CreditUsage credits() throws Exception {
-        CreditUsage fromLastResponse = lastResponseCredits.get();
+        return credits(null, null);
+    }
+
+    public CreditUsage credits(String userKey, String githubToken) throws Exception {
+        CreditUsage fromLastResponse = lastResponseCredits.get(normalizeUserKey(userKey));
         if (fromLastResponse != null) {
             return fromLastResponse;
         }
-        try (CopilotClient client = new CopilotClient()) {
+        try (CopilotClient client = newClient(githubToken)) {
             client.start().get(60, java.util.concurrent.TimeUnit.SECONDS);
-            return readCredits(client);
+            return readCredits(client, githubToken);
         }
     }
 
     static CreditUsage readCredits(CopilotClient client) throws Exception {
-        var result = freshQuota(client);
+        return readCredits(client, null);
+    }
+
+    static CreditUsage readCredits(CopilotClient client, String githubToken) throws Exception {
+        var result = freshQuota(client, githubToken);
         if (result == null || result.quotaSnapshots() == null) {
             return null;
         }
@@ -160,8 +188,8 @@ public final class CopilotComparisonService {
                 monthlyResetDate());
     }
 
-    private static AccountGetQuotaResult freshQuota(CopilotClient client) throws Exception {
-        String token = currentToken(client);
+    private static AccountGetQuotaResult freshQuota(CopilotClient client, String githubToken) throws Exception {
+        String token = (githubToken != null && !githubToken.isBlank()) ? githubToken : currentToken(client);
         if (token != null) {
             try {
                 // A token lookup bypasses the CLI user cache. The no-argument call returns the last snapshot.
@@ -280,28 +308,33 @@ public final class CopilotComparisonService {
     }
 
     private CreditUsage publishResponseCredits(CopilotSession session, CopilotClient client,
-                                                CreditUsage fromHeader, PdfComparison.Listener listener) throws Exception {
+                                                CreditUsage fromHeader, PdfComparison.Listener listener,
+                                                String userKey, String githubToken) throws Exception {
         CreditUsage usage = fromHeader != null ? fromHeader : readSessionCredits(session);
         if (usage == null) {
-            return publishCredits(client, listener);
+            return publishCredits(client, listener, userKey, githubToken);
         }
-        lastResponseCredits.set(usage);
+        lastResponseCredits.put(normalizeUserKey(userKey), usage);
         if (listener != null) {
             listener.credits(usage.used(), usage.limit(), usage.remainingPercent(), usage.unlimited(), usage.resetDate());
         }
         return usage;
     }
 
-    private CreditUsage publishCredits(CopilotClient client, PdfComparison.Listener listener) throws Exception {
+    private CreditUsage publishCredits(CopilotClient client, PdfComparison.Listener listener,
+                                       String userKey, String githubToken) throws Exception {
         CreditUsage usage;
         try {
-            usage = readCredits(client);
+            usage = readCredits(client, githubToken);
         } catch (Exception ex) {
             System.err.println("Unable to refresh Copilot credits: " + rootMessage(ex));
             return null;
         }
-        if (usage != null && listener != null) {
-            listener.credits(usage.used(), usage.limit(), usage.remainingPercent(), usage.unlimited(), usage.resetDate());
+        if (usage != null) {
+            lastResponseCredits.put(normalizeUserKey(userKey), usage);
+            if (listener != null) {
+                listener.credits(usage.used(), usage.limit(), usage.remainingPercent(), usage.unlimited(), usage.resetDate());
+            }
         }
         return usage;
     }
@@ -311,14 +344,24 @@ public final class CopilotComparisonService {
     }
 
     public ComparisonResponse startConversation(Path promis, Path eplan, String selectedModel, String userPrompt) throws Exception {
+        return startConversation(promis, eplan, selectedModel, userPrompt, null, null);
+    }
+
+    public ComparisonResponse startConversation(Path promis, Path eplan, String selectedModel, String userPrompt,
+                                                String userKey, String githubToken) throws Exception {
         return startConversation(promis, eplan, selectedModel, userPrompt, new PdfComparison.Listener() {
             public void mapped(PdfComparison.Mapping mapping) {}
             public void compared(PdfComparison.Entry entry, String result) {}
-        });
+        }, userKey, githubToken);
     }
 
     ComparisonResponse startConversation(Path promis, Path eplan, String selectedModel, String userPrompt,
                                          PdfComparison.Listener listener) throws Exception {
+        return startConversation(promis, eplan, selectedModel, userPrompt, listener, null, null);
+    }
+
+    ComparisonResponse startConversation(Path promis, Path eplan, String selectedModel, String userPrompt,
+                                         PdfComparison.Listener listener, String userKey, String githubToken) throws Exception {
         if ((promis == null) != (eplan == null) || (promis == null && userPrompt == null)) {
             throw new IllegalArgumentException("Provide both schematic PDFs or a user prompt.");
         }
@@ -331,7 +374,7 @@ public final class CopilotComparisonService {
                 // Validate both documents before starting any model requests.
             }
         }
-        try (CopilotClient client = new CopilotClient()) {
+        try (CopilotClient client = newClient(githubToken)) {
             client.start().get();
             if (selectedModel != null || promis != null) {
                 validateModel(effectiveModel, client.listModels().get(60, java.util.concurrent.TimeUnit.SECONDS));
@@ -341,7 +384,7 @@ public final class CopilotComparisonService {
                 var session = client.createSession(buildSessionConfig().setModel(effectiveModel)).get();
                 AtomicReference<CreditUsage> fromHeader = new AtomicReference<>();
                 String result = sendMessage(session, new MessageOptions().setPrompt(buildUserPrompt(systemPrompt, userPrompt)), fromHeader);
-                latestCredits.set(publishResponseCredits(session, client, fromHeader.get(), listener));
+                latestCredits.set(publishResponseCredits(session, client, fromHeader.get(), listener, userKey, githubToken));
                 return new ComparisonResponse(result, session.getSessionId(), effectiveModel, latestCredits.get());
             }
             AtomicReference<CopilotSession> conversation = new AtomicReference<>();
@@ -358,7 +401,7 @@ public final class CopilotComparisonService {
                 }
                 AtomicReference<CreditUsage> fromHeader = new AtomicReference<>();
                 String response = sendMessage(session, message, fromHeader);
-                latestCredits.set(publishResponseCredits(session, client, fromHeader.get(), listener));
+                latestCredits.set(publishResponseCredits(session, client, fromHeader.get(), listener, userKey, githubToken));
                 return response;
             }, listener);
             CopilotSession session = conversation.get();
@@ -371,13 +414,19 @@ public final class CopilotComparisonService {
                     + "reply only READY. The original PDFs and their rendered page images remain available locally at "
                     + promis.getParent() + " and " + eplan.getParent() + ". Do not claim to have inspected a page "
                     + "without visual evidence.\n\n" + result), fromHeader);
-            latestCredits.set(publishResponseCredits(session, client, fromHeader.get(), listener));
+            latestCredits.set(publishResponseCredits(session, client, fromHeader.get(), listener, userKey, githubToken));
             return new ComparisonResponse(result, session.getSessionId(), effectiveModel, latestCredits.get());
         }
     }
 
     public ComparisonResponse comparePair(Path promisImage, Path eplanImage, int promisPage, int eplanPage,
                                           String selectedModel, String userPrompt) throws Exception {
+        return comparePair(promisImage, eplanImage, promisPage, eplanPage, selectedModel, userPrompt, null, null);
+    }
+
+    public ComparisonResponse comparePair(Path promisImage, Path eplanImage, int promisPage, int eplanPage,
+                                          String selectedModel, String userPrompt,
+                                          String userKey, String githubToken) throws Exception {
         if (promisPage < 1 || eplanPage < 1 || promisImage == null || eplanImage == null
                 || !Files.isRegularFile(promisImage) || !Files.isRegularFile(eplanImage)) {
             throw new IllegalArgumentException("The rendered pages for this pair are no longer available.");
@@ -391,7 +440,7 @@ public final class CopilotComparisonService {
                 + "If they are not equivalent, or if any important detail is unclear, give a REVIEW verdict. "
                 + "Do not claim to have checked other pages."
                 + (userPrompt == null || userPrompt.isBlank() ? "" : "\n\nAdditional user request:\n" + userPrompt);
-        try (CopilotClient client = new CopilotClient()) {
+        try (CopilotClient client = newClient(githubToken)) {
             client.start().get();
             validateModel(effectiveModel, client.listModels().get(60, java.util.concurrent.TimeUnit.SECONDS));
             var session = client.createSession(buildSessionConfig().setModel(effectiveModel)).get();
@@ -403,16 +452,21 @@ public final class CopilotComparisonService {
             String section = "### PROMIS PDF page " + promisPage + " / EPLAN PDF page " + eplanPage
                     + "\n\n" + result.trim() + "\n\n";
             return new ComparisonResponse(section, session.getSessionId(), effectiveModel,
-                    publishResponseCredits(session, client, fromHeader.get(), null));
+                    publishResponseCredits(session, client, fromHeader.get(), null, userKey, githubToken));
         }
     }
 
     public FollowUpResponse followUp(String sessionId, String conversationModel, String userPrompt) throws Exception {
+        return followUp(sessionId, conversationModel, userPrompt, null, null);
+    }
+
+    public FollowUpResponse followUp(String sessionId, String conversationModel, String userPrompt,
+                                     String userKey, String githubToken) throws Exception {
         String prompt = buildUserPrompt(loadSystemPrompt(promptPath), userPrompt)
                 + "\n\nUse the conversation so far and any previously generated PDF comparison report. "
                 + "Do not claim to have visually checked a page unless you have inspected it. "
                 + "Return a complete, updated response, not just a description of the changes.";
-        try (CopilotClient client = new CopilotClient()) {
+        try (CopilotClient client = newClient(githubToken)) {
             client.start().get();
             var session = client.resumeSession(sessionId, new ResumeSessionConfig()
                     .setModel(conversationModel)
@@ -420,7 +474,7 @@ public final class CopilotComparisonService {
                     .setOnPermissionRequest(PermissionHandler.APPROVE_ALL)).get();
             AtomicReference<CreditUsage> fromHeader = new AtomicReference<>();
             String result = sendMessage(session, new MessageOptions().setPrompt(prompt), fromHeader);
-            return new FollowUpResponse(result, publishResponseCredits(session, client, fromHeader.get(), null));
+            return new FollowUpResponse(result, publishResponseCredits(session, client, fromHeader.get(), null, userKey, githubToken));
         }
     }
 

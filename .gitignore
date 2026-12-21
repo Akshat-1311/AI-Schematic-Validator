@@ -1,3 +1,4 @@
 target/
 comparison-result.txt
+auth-sessions.json
 README.md
