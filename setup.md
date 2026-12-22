@@ -174,3 +174,62 @@ Only one person needs to do this once (engineers never do this):
 | Device login fails to start | Confirm **Enable Device Flow** is checked in the GitHub OAuth App settings. |
 | Signed in, but models or credits fail to load | Confirm your GitHub account has an active Copilot license assigned by your organization and that org policies allow the selected model. |
 | Need to switch GitHub accounts | Click **Sign out** beside the top-right menu, then click **Sign in with GitHub**. |
+
+---
+
+## Server proxy
+
+Complete these two steps once per PC when running on the company network / VPN:
+
+### 1. Configure Maven proxy (`settings.xml`)
+
+1. Open File Explorer and navigate to `C:\Users\<your-username>\.m2\` (create the `.m2` folder if it does not exist).
+2. Create (or edit) a file named `settings.xml` inside that folder and paste the following content:
+
+```xml
+<settings xmlns="http://maven.apache.org/SETTINGS/1.0.0"
+          xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+          xsi:schemaLocation="http://maven.apache.org/SETTINGS/1.0.0 https://maven.apache.org/xsd/settings-1.0.0.xsd">
+  <proxies>
+    <proxy>
+      <id>company-https-proxy</id>
+      <active>true</active>
+      <protocol>https</protocol>
+      <host>proxy.corp.geaag.com</host>
+      <port>8080</port>
+      <nonProxyHosts>localhost|127.0.0.1|*.corp.geaag.com</nonProxyHosts>
+    </proxy>
+    <proxy>
+      <id>company-http-proxy</id>
+      <active>true</active>
+      <protocol>http</protocol>
+      <host>proxy.corp.geaag.com</host>
+      <port>8080</port>
+      <nonProxyHosts>localhost|127.0.0.1|*.corp.geaag.com</nonProxyHosts>
+    </proxy>
+  </proxies>
+</settings>
+```
+
+3. Save the file.
+
+### 2. Add Windows User Environment Variables
+
+1. Press the **Windows** key, search for **Edit environment variables for your account**, and open it.
+2. Under **User variables**, click **New…** to add each of the following 4 variables:
+
+| Variable name | Variable value |
+|---|---|
+| `HTTP_PROXY` | `http://proxy.corp.geaag.com:8080` |
+| `HTTPS_PROXY` | `http://proxy.corp.geaag.com:8080` |
+| `NO_PROXY` | `localhost,127.0.0.1,.corp.geaag.com` |
+| `JAVA_TOOL_OPTIONS` | `-Dhttp.proxyHost=proxy.corp.geaag.com -Dhttp.proxyPort=8080 -Dhttps.proxyHost=proxy.corp.geaag.com -Dhttps.proxyPort=8080 -Dhttp.nonProxyHosts=localhost\|127.0.0.1\|*.corp.geaag.com -Djavax.net.ssl.trustStoreType=Windows-ROOT` |
+
+*(Note: in the Windows dialog, do **not** put a backslash before `|` in `JAVA_TOOL_OPTIONS` — enter `localhost|127.0.0.1|*.corp.geaag.com` directly.)*
+
+3. Click **OK** on all windows to save.
+4. **Close and reopen VS Code** (and any open terminals) so the new environment variables take effect.
+
+> **Tip:**
+> - For faster daily startup once dependencies are downloaded, you can run Maven in offline mode: `mvn -o compile exec:java "-Dexec.mainClass=com.example.schematic.WebServer"`.
+> - If you later switch to a personal network (off company VPN), temporarily set `<active>false</active>` in `settings.xml` and remove `HTTP_PROXY`, `HTTPS_PROXY`, and `JAVA_TOOL_OPTIONS` from your User environment variables.
